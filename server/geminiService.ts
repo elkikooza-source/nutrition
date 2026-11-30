@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   AppStatePayload,
   ChatMessage,
@@ -116,6 +116,7 @@ export async function analyzeFoodWithGemini(
       ],
     },
     config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       systemInstruction:
         'You are a clinical nutritionist and food portion estimation specialist. Provide accurate, realistic calorie and macronutrient estimates for visible foods. Always return valid JSON matching the requested schema.',
       responseMimeType: 'application/json',
@@ -288,6 +289,7 @@ ${profileContext}`;
     model: 'gemini-4-hydrogen',
     history: historyParts,
     config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       systemInstruction,
     },
   });

@@ -48,7 +48,7 @@ async function compressImageSource(
   naturalWidth: number,
   naturalHeight: number
 ): Promise<{ dataUrl: string; base64: string; mimeType: string }> {
-  const maxDim = 1024;
+  const maxDim = 800;
   let width = naturalWidth;
   let height = naturalHeight;
   if (width > maxDim || height > maxDim) {
@@ -68,7 +68,7 @@ async function compressImageSource(
   if (!ctx) throw new Error('Canvas context unavailable');
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
   const base64 = dataUrl.split(',')[1] ?? '';
   return { dataUrl, base64, mimeType: 'image/jpeg' };
 }
