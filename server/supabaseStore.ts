@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type {
@@ -18,8 +19,15 @@ const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STORAGE_BUCKET = 'meal-photos';
 
-// Local JSON fallback directory (used only when SUPABASE_URL / key are unset)
-const CLIENTS_DIR = path.resolve(process.cwd(), 'data', 'clients');
+// Use /tmp on read-only serverless filesystems (Vercel/Lambda) when Supabase env vars are not set
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+    process.env.VERCEL_ENV ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const CLIENTS_DIR = IS_SERVERLESS
+  ? path.resolve(os.tmpdir(), 'nutrisnap-data', 'clients')
+  : path.resolve(process.cwd(), 'data', 'clients');
 const writeQueues = new Map<string, Promise<unknown>>();
 
 function enqueueLocalOp<T>(clientId: string, fn: () => Promise<T>): Promise<T> {
@@ -36,29 +44,40 @@ export function isValidUuid(id: string | null | undefined): id is string {
   return Boolean(id && UUID_REGEX.test(id.trim()));
 }
 
-function normalizeSupabaseUrl(rawUrl: string): string {
-  return rawUrl.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+function cleanEnvValue(raw: string | undefined): string {
+  return (raw ?? '').trim().replace(/^["']|["']$/g, '');
+}
+
+function normalizeSupabaseUrl(rawUrl: string | undefined): string {
+  return cleanEnvValue(rawUrl)
+    .replace(/\/rest\/v1\/?$/i, '')
+    .replace(/\/+$/, '');
+}
+
+function getSupabaseEnv(): { url: string; key: string } {
+  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const key = cleanEnvValue(
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY
+  );
+  return { url, key };
 }
 
 let cachedSupabase: SupabaseClient | null = null;
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    process.env.SUPABASE_URL?.trim() &&
-      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
-  );
+  const { url, key } = getSupabaseEnv();
+  return Boolean(url && key);
 }
 
 function getSupabase(): SupabaseClient {
   if (!cachedSupabase) {
-    const rawUrl = process.env.SUPABASE_URL ?? '';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
-    if (!rawUrl.trim() || !key.trim()) {
+    const { url, key } = getSupabaseEnv();
+    if (!url || !key) {
       throw new Error(
         'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not configured.'
       );
     }
-    cachedSupabase = createClient(normalizeSupabaseUrl(rawUrl), key.trim(), {
+    cachedSupabase = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   }
