@@ -7,12 +7,13 @@ import type {
 } from '../src/types/nutrition.ts';
 import {
   appendChatTurn,
+  authenticateUser,
   clearClientChat,
   createClientMeal,
   deleteClientMeal,
   getClientState,
   isSupabaseConfigured,
-  isValidUuid,
+  registerUser,
   removeWeightEntry,
   resetClientState,
   saveClientProfile,
@@ -25,15 +26,32 @@ import {
   formatGeminiError,
   generateNutritionReply,
 } from '../server/geminiService.ts';
+import {
+  buildLogoutCookieHeader,
+  buildSessionCookieHeader,
+  createSessionToken,
+  getSessionFromRequest,
+  verifyCsrfProtection,
+} from '../server/auth.ts';
 
 type VercelRequest = IncomingMessage & {
   body?: unknown;
   query?: Record<string, string | string[]>;
 };
 
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders?: Record<string, string>
+): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      res.setHeader(k, v);
+    }
+  }
   res.end(JSON.stringify(payload));
 }
 
@@ -58,18 +76,6 @@ async function readJsonBody<T>(req: VercelRequest): Promise<T> {
   return JSON.parse(raw) as T;
 }
 
-function getHeader(req: IncomingMessage, name: string): string | undefined {
-  const val = req.headers[name.toLowerCase()];
-  if (Array.isArray(val)) return val[0];
-  return val;
-}
-
-function extractClientId(req: IncomingMessage): string | null {
-  const headerVal = getHeader(req, 'x-client-id');
-  if (!isValidUuid(headerVal)) return null;
-  return headerVal.trim().toLowerCase();
-}
-
 export default async function handler(
   req: VercelRequest,
   res: ServerResponse
@@ -86,13 +92,107 @@ export default async function handler(
       ok: true,
       service: 'NutriSnap AI',
       runtime: 'vercel',
-      storage: isSupabaseConfigured() ? 'supabase' : 'unconfigured',
+      storage: isSupabaseConfigured() ? 'supabase' : 'tmp-fallback',
     });
     return;
   }
 
-  if (method === 'POST' && subPath === '/analyze-food') {
-    try {
+  if (!verifyCsrfProtection(req)) {
+    sendJson(res, 403, { error: 'Invalid request origin.' });
+    return;
+  }
+
+  try {
+    if (subPath === '/auth/session' && method === 'GET') {
+      const session = getSessionFromRequest(req);
+      if (!session) {
+        sendJson(res, 200, { user: null, state: null });
+        return;
+      }
+      const today = parsedUrl.searchParams.get('today') ?? undefined;
+      const state = await getClientState(session.uid, today);
+      sendJson(res, 200, {
+        user: { id: session.uid, username: session.username },
+        state,
+      });
+      return;
+    }
+
+    if (subPath === '/auth/register' && method === 'POST') {
+      const body = await readJsonBody<{
+        username?: string;
+        password?: string;
+        today?: string;
+      }>(req);
+      if (!body.username || !body.password) {
+        sendJson(res, 400, { error: 'Username and password are required.' });
+        return;
+      }
+      try {
+        const user = await registerUser(body.username, body.password);
+        const token = createSessionToken(user.id, user.username);
+        const state = await getClientState(user.id, body.today);
+        sendJson(
+          res,
+          201,
+          { user, state },
+          { 'Set-Cookie': buildSessionCookieHeader(req, token) }
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to create account.';
+        const status =
+          msg.includes('already taken') || msg.includes('must be') ? 400 : 500;
+        sendJson(res, status, { error: msg });
+      }
+      return;
+    }
+
+    if (subPath === '/auth/login' && method === 'POST') {
+      const body = await readJsonBody<{
+        username?: string;
+        password?: string;
+        today?: string;
+      }>(req);
+      if (!body.username || !body.password) {
+        sendJson(res, 400, { error: 'Username and password are required.' });
+        return;
+      }
+      const user = await authenticateUser(body.username, body.password);
+      if (!user) {
+        sendJson(res, 401, { error: 'Invalid username or password.' });
+        return;
+      }
+      const token = createSessionToken(user.id, user.username);
+      const state = await getClientState(user.id, body.today);
+      sendJson(
+        res,
+        200,
+        { user, state },
+        { 'Set-Cookie': buildSessionCookieHeader(req, token) }
+      );
+      return;
+    }
+
+    if (subPath === '/auth/logout' && method === 'POST') {
+      sendJson(
+        res,
+        200,
+        { ok: true },
+        { 'Set-Cookie': buildLogoutCookieHeader(req) }
+      );
+      return;
+    }
+
+    // Protected routes require authenticated session cookie
+    const session = getSessionFromRequest(req);
+    if (!session) {
+      sendJson(res, 401, { error: 'Please sign in to continue.' });
+      return;
+    }
+    const userId = session.uid;
+
+    if (method === 'POST' && subPath === '/analyze-food') {
       const body = await readJsonBody<{
         imageBase64?: string;
         mimeType?: string;
@@ -103,29 +203,18 @@ export default async function handler(
       }
       const result = await analyzeFoodWithGemini(body.imageBase64, body.mimeType);
       sendJson(res, 200, result);
-    } catch (err) {
-      const formatted = formatGeminiError(err);
-      sendJson(res, formatted.status, { error: formatted.message });
+      return;
     }
-    return;
-  }
 
-  const clientId = extractClientId(req);
-  if (!clientId) {
-    sendJson(res, 400, { error: 'Valid x-client-id header is required.' });
-    return;
-  }
-
-  try {
     if (subPath === '/state' && method === 'GET') {
       const today = parsedUrl.searchParams.get('today') ?? undefined;
-      const state = await getClientState(clientId, today);
+      const state = await getClientState(userId, today);
       sendJson(res, 200, state);
       return;
     }
 
     if (subPath === '/state' && method === 'DELETE') {
-      await resetClientState(clientId);
+      await resetClientState(userId);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -142,14 +231,14 @@ export default async function handler(
         sendJson(res, 400, { error: 'Invalid profile payload.' });
         return;
       }
-      const saved = await saveClientProfile(clientId, profile);
+      const saved = await saveClientProfile(userId, profile);
       sendJson(res, 200, saved);
       return;
     }
 
     if (subPath === '/meals' && method === 'POST') {
       const body = await readJsonBody<Partial<MealEntry>>(req);
-      const meal = await createClientMeal(clientId, body);
+      const meal = await createClientMeal(userId, body);
       sendJson(res, 201, meal);
       return;
     }
@@ -158,7 +247,7 @@ export default async function handler(
       const mealId = decodeURIComponent(subPath.slice('/meals/'.length));
       if (method === 'PUT') {
         const body = await readJsonBody<Partial<MealEntry>>(req);
-        const updated = await updateClientMeal(clientId, mealId, body);
+        const updated = await updateClientMeal(userId, mealId, body);
         if (!updated) {
           sendJson(res, 404, { error: 'Meal not found.' });
           return;
@@ -167,7 +256,7 @@ export default async function handler(
         return;
       }
       if (method === 'DELETE') {
-        await deleteClientMeal(clientId, mealId);
+        await deleteClientMeal(userId, mealId);
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -179,7 +268,7 @@ export default async function handler(
         sendJson(res, 400, { error: 'Date is required.' });
         return;
       }
-      const saved = await upsertWaterLog(clientId, {
+      const saved = await upsertWaterLog(userId, {
         date: body.date,
         amountMl: Number(body.amountMl) || 0,
       });
@@ -189,21 +278,21 @@ export default async function handler(
 
     if (subPath === '/weights' && method === 'POST') {
       const body = await readJsonBody<Partial<WeightEntry>>(req);
-      const saved = await upsertWeightEntry(clientId, body);
+      const saved = await upsertWeightEntry(userId, body);
       sendJson(res, 200, saved);
       return;
     }
 
     if (subPath.startsWith('/weights/') && method === 'DELETE') {
       const weightId = decodeURIComponent(subPath.slice('/weights/'.length));
-      await removeWeightEntry(clientId, weightId);
+      await removeWeightEntry(userId, weightId);
       sendJson(res, 200, { ok: true });
       return;
     }
 
     if (subPath === '/assistant/chat') {
       if (method === 'DELETE') {
-        await clearClientChat(clientId);
+        await clearClientChat(userId);
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -223,14 +312,14 @@ export default async function handler(
             ? body.todayDate
             : new Date().toISOString().slice(0, 10);
 
-        const state = await getClientState(clientId, activeDate);
+        const state = await getClientState(userId, activeDate);
         const { userMsg, assistantMsg } = await generateNutritionReply({
           state,
           message: cleanMessage,
           activeDate,
         });
         const chatHistory = await appendChatTurn(
-          clientId,
+          userId,
           userMsg,
           assistantMsg
         );

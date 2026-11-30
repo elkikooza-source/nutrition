@@ -14,6 +14,11 @@ import type {
   WaterLog,
   WeightEntry,
 } from '../src/types/nutrition.ts';
+import {
+  hashPassword,
+  validateUsername,
+  verifyPassword,
+} from './auth.ts';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -999,3 +1004,154 @@ export async function clearClientChat(clientId: string): Promise<void> {
     .eq('client_id', clientId);
   if (error) throw new Error(error.message);
 }
+
+/* ---------------- USER ACCOUNTS (USERNAME + PASSWORD) ---------------- */
+
+export interface AuthUserRecord {
+  id: string;
+  username: string;
+}
+
+interface LocalUserRecord {
+  id: string;
+  username: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
+const USERS_FILE = path.resolve(path.dirname(CLIENTS_DIR), 'users.json');
+
+async function readLocalUsers(): Promise<LocalUserRecord[]> {
+  try {
+    const raw = await fs.readFile(USERS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalUserRecord[]) : [];
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? (err as { code?: string }).code
+        : undefined;
+    if (code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function writeLocalUsers(users: LocalUserRecord[]): Promise<void> {
+  await fs.mkdir(path.dirname(USERS_FILE), { recursive: true });
+  const tmpPath = `${USERS_FILE}.${crypto.randomUUID()}.tmp`;
+  await fs.writeFile(tmpPath, JSON.stringify(users, null, 2), 'utf8');
+  await fs.rename(tmpPath, USERS_FILE);
+}
+
+export async function registerUser(
+  rawUsername: string,
+  password: string
+): Promise<AuthUserRecord> {
+  const username = validateUsername(rawUsername);
+  if (!username) {
+    throw new Error(
+      'Username must be 3–32 characters using letters, numbers, dots, hyphens, or underscores.'
+    );
+  }
+  if (typeof password !== 'string' || password.length < 4 || password.length > 128) {
+    throw new Error('Password must be between 4 and 128 characters.');
+  }
+
+  const passwordHash = hashPassword(password);
+
+  if (!isSupabaseConfigured()) {
+    return enqueueLocalOp('__users__', async () => {
+      const users = await readLocalUsers();
+      if (users.some((u) => u.username === username)) {
+        throw new Error('This username is already taken. Try signing in instead.');
+      }
+      const user: LocalUserRecord = {
+        id: crypto.randomUUID(),
+        username,
+        passwordHash,
+        createdAt: new Date().toISOString(),
+      };
+      users.push(user);
+      await writeLocalUsers(users);
+      return { id: user.id, username: user.username };
+    });
+  }
+
+  const supabase = getSupabase();
+  const { data: existing, error: lookupErr } = await supabase
+    .from('app_users')
+    .select('id')
+    .eq('username', username)
+    .maybeSingle();
+
+  if (lookupErr) {
+    if (lookupErr.message.includes('app_users')) {
+      throw new Error(
+        'Database setup needed: run the app_users table SQL in Supabase SQL Editor.'
+      );
+    }
+    throw new Error(lookupErr.message);
+  }
+
+  if (existing) {
+    throw new Error('This username is already taken. Try signing in instead.');
+  }
+
+  const id = crypto.randomUUID();
+  const { error: insertErr } = await supabase.from('app_users').insert({
+    id,
+    username,
+    password_hash: passwordHash,
+  });
+
+  if (insertErr) {
+    if (insertErr.message.toLowerCase().includes('duplicate')) {
+      throw new Error('This username is already taken. Try signing in instead.');
+    }
+    throw new Error(insertErr.message);
+  }
+
+  return { id, username };
+}
+
+export async function authenticateUser(
+  rawUsername: string,
+  password: string
+): Promise<AuthUserRecord | null> {
+  const username = validateUsername(rawUsername);
+  if (!username || typeof password !== 'string' || !password) {
+    return null;
+  }
+
+  if (!isSupabaseConfigured()) {
+    const users = await readLocalUsers();
+    const found = users.find((u) => u.username === username);
+    if (!found || !verifyPassword(password, found.passwordHash)) {
+      return null;
+    }
+    return { id: found.id, username: found.username };
+  }
+
+  const supabase = getSupabase();
+  const { data: row, error } = await supabase
+    .from('app_users')
+    .select('id, username, password_hash')
+    .eq('username', username)
+    .maybeSingle();
+
+  if (error) {
+    if (error.message.includes('app_users')) {
+      throw new Error(
+        'Database setup needed: run the app_users table SQL in Supabase SQL Editor.'
+      );
+    }
+    throw new Error(error.message);
+  }
+
+  if (!row || !verifyPassword(password, row.password_hash)) {
+    return null;
+  }
+
+  return { id: row.id, username: row.username };
+}
+

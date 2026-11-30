@@ -96,7 +96,11 @@ function isTransientError(err: unknown): boolean {
 async function runWithModelFallback<T>(
   runner: (model: string) => Promise<T>
 ): Promise<T> {
-  const models = ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  const models = [
+    'gemini-4-hydrogen',
+    'gemini-3.1-flash-lite',
+    'gemini-3.1-flash-lite',
+  ];
   let lastError: unknown;
 
   for (let i = 0; i < models.length; i++) {
@@ -107,7 +111,7 @@ async function runWithModelFallback<T>(
       if (!isTransientError(err) || i === models.length - 1) {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+      await new Promise((r) => setTimeout(r, 500 * (i + 1)));
     }
   }
   throw lastError;

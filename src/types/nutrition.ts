@@ -99,6 +99,11 @@ export interface FoodAnalysisResult {
   items: FoodItem[];
 }
 
+export interface AuthUser {
+  id: string;
+  username: string;
+}
+
 export interface AppStatePayload {
   profile: UserProfile | null;
   meals: MealEntry[];

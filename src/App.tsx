@@ -11,6 +11,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import type {
   AppStatePayload,
+  AuthUser,
   MealCategory,
   MealEntry,
   NavTab,
@@ -22,10 +23,9 @@ import {
   createMeal,
   deleteMeal,
   deleteWeightEntry,
-  fetchAppState,
-  loadCachedState,
+  fetchAuthSession,
+  logoutAccount,
   resetAllServerData,
-  saveCachedState,
   saveProfile,
   saveWeightEntry,
   sendAssistantMessage,
@@ -35,6 +35,7 @@ import {
 import { getDictionary } from './i18n';
 import { getTodayDateString } from './utils/nutritionMath';
 import { BrandMark } from './components/BrandMark';
+import { AuthScreen } from './components/AuthScreen';
 import { OnboardingFlow } from './components/OnboardingFlow';
 import { DashboardView } from './components/DashboardView';
 import { DiaryView } from './components/DiaryView';
@@ -44,24 +45,21 @@ import { FoodScannerModal } from './components/FoodScannerModal';
 import { MealEditorModal } from './components/MealEditorModal';
 import { AssistantView } from './components/AssistantView';
 
+const EMPTY_STATE: AppStatePayload = {
+  profile: null,
+  meals: [],
+  weights: [],
+  waterLogs: [],
+  chatHistory: [],
+};
+
 export default function App() {
   const dict = getDictionary('en');
   const todayDate = getTodayDateString();
 
-  const [state, setState] = useState<AppStatePayload>(() => {
-    return (
-      loadCachedState() ?? {
-        profile: null,
-        meals: [],
-        weights: [],
-        waterLogs: [],
-        chatHistory: [],
-      }
-    );
-  });
-  const [initializing, setInitializing] = useState<boolean>(
-    () => !loadCachedState()?.profile
-  );
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [state, setState] = useState<AppStatePayload>(EMPTY_STATE);
+  const [initializing, setInitializing] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [selectedDiaryDate, setSelectedDiaryDate] = useState<string>(todayDate);
 
@@ -74,27 +72,23 @@ export default function App() {
     meal: MealEntry | null;
   }>({ open: false, category: 'lunch', meal: null });
 
-  const updateAndCache = useCallback(
+  const updateState = useCallback(
     (updater: (prev: AppStatePayload) => AppStatePayload) => {
-      setState((prev) => {
-        const next = updater(prev);
-        saveCachedState(next);
-        return next;
-      });
+      setState((prev) => updater(prev));
     },
     []
   );
 
   useEffect(() => {
     let active = true;
-    fetchAppState()
-      .then((serverState) => {
+    fetchAuthSession()
+      .then((res) => {
         if (!active) return;
-        setState(serverState);
-        saveCachedState(serverState);
+        setAuthUser(res.user);
+        setState(res.state ?? EMPTY_STATE);
       })
       .catch((err) => {
-        console.error('Failed to sync state from server:', err);
+        console.error('Failed to restore session:', err);
       })
       .finally(() => {
         if (active) setInitializing(false);
@@ -104,9 +98,25 @@ export default function App() {
     };
   }, []);
 
+  const handleAuthenticated = (
+    user: AuthUser,
+    loadedState: AppStatePayload
+  ) => {
+    setAuthUser(user);
+    setState(loadedState);
+    setActiveTab('home');
+  };
+
+  const handleLogout = async () => {
+    await logoutAccount();
+    setAuthUser(null);
+    setState(EMPTY_STATE);
+    setActiveTab('home');
+  };
+
   const handleSaveProfile = async (profile: UserProfile) => {
     const saved = await saveProfile(profile);
-    updateAndCache((prev) => {
+    updateState((prev) => {
       const hasWeights = prev.weights.length > 0;
       const weights = hasWeights
         ? prev.weights
@@ -129,7 +139,7 @@ export default function App() {
 
   const handleAddMeal = async (meal: MealEntry) => {
     const saved = await createMeal(meal);
-    updateAndCache((prev) => ({
+    updateState((prev) => ({
       ...prev,
       meals: [saved, ...prev.meals],
     }));
@@ -138,7 +148,7 @@ export default function App() {
   const handleSaveEditorMeal = async (meal: MealEntry, isUpdate: boolean) => {
     if (isUpdate) {
       const updated = await updateMeal(meal);
-      updateAndCache((prev) => ({
+      updateState((prev) => ({
         ...prev,
         meals: prev.meals.map((m) => (m.id === updated.id ? updated : m)),
       }));
@@ -149,7 +159,7 @@ export default function App() {
 
   const handleDeleteMeal = async (mealId: string) => {
     await deleteMeal(mealId);
-    updateAndCache((prev) => ({
+    updateState((prev) => ({
       ...prev,
       meals: prev.meals.filter((m) => m.id !== mealId),
     }));
@@ -157,7 +167,7 @@ export default function App() {
 
   const handleUpdateWater = async (newAmountMl: number) => {
     const log = { date: todayDate, amountMl: Math.max(0, newAmountMl) };
-    updateAndCache((prev) => {
+    updateState((prev) => {
       const exists = prev.waterLogs.some((w) => w.date === todayDate);
       const waterLogs = exists
         ? prev.waterLogs.map((w) => (w.date === todayDate ? log : w))
@@ -169,7 +179,7 @@ export default function App() {
 
   const handleSaveWeight = async (entry: WeightEntry) => {
     const saved = await saveWeightEntry(entry);
-    updateAndCache((prev) => {
+    updateState((prev) => {
       const exists = prev.weights.some((w) => w.date === saved.date);
       const weights = (
         exists
@@ -189,7 +199,7 @@ export default function App() {
 
   const handleDeleteWeight = async (id: string) => {
     await deleteWeightEntry(id);
-    updateAndCache((prev) => ({
+    updateState((prev) => ({
       ...prev,
       weights: prev.weights.filter((w) => w.id !== id),
     }));
@@ -200,7 +210,7 @@ export default function App() {
       message,
       todayDate,
     });
-    updateAndCache((prev) => ({
+    updateState((prev) => ({
       ...prev,
       chatHistory,
     }));
@@ -208,7 +218,7 @@ export default function App() {
 
   const handleClearChat = async () => {
     await clearAssistantChat();
-    updateAndCache((prev) => ({
+    updateState((prev) => ({
       ...prev,
       chatHistory: [],
     }));
@@ -216,13 +226,7 @@ export default function App() {
 
   const handleResetAllData = async () => {
     await resetAllServerData();
-    setState({
-      profile: null,
-      meals: [],
-      weights: [],
-      waterLogs: [],
-      chatHistory: [],
-    });
+    setState(EMPTY_STATE);
     setActiveTab('home');
   };
 
@@ -231,6 +235,14 @@ export default function App() {
       <div className="min-h-screen bg-[#101210] flex flex-col items-center justify-center gap-3">
         <BrandMark size={40} />
         <Loader2 className="w-6 h-6 text-[#B6F28B] animate-spin" />
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <div dir={dict.isRTL ? 'rtl' : 'ltr'}>
+        <AuthScreen onAuthenticated={handleAuthenticated} />
       </div>
     );
   }
@@ -258,7 +270,7 @@ export default function App() {
       dir={dict.isRTL ? 'rtl' : 'ltr'}
       className="min-h-screen bg-[#101210] text-[#F4F6F3] flex flex-col"
     >
-      {/* Desktop Top Navigation Bar (Clean 3-zone contract) */}
+      {/* Desktop Top Navigation Bar */}
       <header className="hidden lg:block border-b border-white/[0.08] bg-[#101210]/95 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <button
@@ -320,7 +332,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Mobile Compact Header (non-sticky so sticky cap stays <= 15%) */}
+      {/* Mobile Compact Header */}
       <header className="lg:hidden px-4 pt-4 pb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <BrandMark size={28} />
@@ -397,22 +409,23 @@ export default function App() {
 
             {activeTab === 'profile' && (
               <ProfileView
+                username={authUser.username}
                 profile={state.profile}
                 onUpdateProfile={handleSaveProfile}
                 onResetAllData={handleResetAllData}
+                onLogout={handleLogout}
               />
             )}
           </motion.div>
         </AnimatePresence>
       </main>
 
-      {/* Mobile Fixed Bottom Navigation Bar (5 destinations with large central Scan button) */}
+      {/* Mobile Fixed Bottom Navigation Bar */}
       <nav
         aria-label="Mobile bottom navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#141714]/95 backdrop-blur-md border-t border-white/[0.08] pb-safe"
       >
         <div className="max-w-lg mx-auto grid grid-cols-5 items-center h-16 px-2">
-          {/* 1. Home */}
           <button
             type="button"
             onClick={() => setActiveTab('home')}
@@ -426,7 +439,6 @@ export default function App() {
             </span>
           </button>
 
-          {/* 2. Diary */}
           <button
             type="button"
             onClick={() => setActiveTab('diary')}
@@ -440,7 +452,6 @@ export default function App() {
             </span>
           </button>
 
-          {/* 3. Large Central Scan Button */}
           <div className="flex items-center justify-center">
             <button
               type="button"
@@ -452,7 +463,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* 4. Progress */}
           <button
             type="button"
             onClick={() => setActiveTab('progress')}
@@ -466,7 +476,6 @@ export default function App() {
             </span>
           </button>
 
-          {/* 5. Profile */}
           <button
             type="button"
             onClick={() => setActiveTab('profile')}

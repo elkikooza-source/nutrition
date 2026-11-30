@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Edit3, Info, RotateCcw } from 'lucide-react';
+import { Check, Edit3, Info, LogOut, RotateCcw } from 'lucide-react';
 import type {
   ActivityLevel,
   Gender,
@@ -10,9 +10,11 @@ import type {
 import { calculateNutritionTargets } from '../utils/nutritionMath';
 
 interface ProfileViewProps {
+  username: string;
   profile: UserProfile;
   onUpdateProfile: (profile: UserProfile) => Promise<void>;
   onResetAllData: () => Promise<void>;
+  onLogout: () => Promise<void>;
 }
 
 const ACTIVITY_LABELS: Record<ActivityLevel, string> = {
@@ -29,13 +31,16 @@ const GOAL_LABELS: Record<GoalType, string> = {
 };
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
+  username,
   profile,
   onUpdateProfile,
   onResetAllData,
+  onLogout,
 }) => {
   const [editing, setEditing] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState(false);
 
   const [gender, setGender] = useState<Gender>(profile.gender);
@@ -369,6 +374,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </form>
         )}
+      </section>
+
+      {/* Account & Sign Out */}
+      <section className="bg-[#171A17] border border-white/[0.08] rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-semibold text-[#F4F6F3]">
+            Signed in as {username}
+          </h3>
+          <p className="text-xs text-[#A0A89E] mt-0.5">
+            Your profile, meals, and progress are synced to your account.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={loggingOut}
+          onClick={async () => {
+            setLoggingOut(true);
+            try {
+              await onLogout();
+            } finally {
+              setLoggingOut(false);
+            }
+          }}
+          className="min-h-[42px] px-4 rounded-xl bg-[#1F241F] border border-white/[0.08] text-xs font-medium text-[#F4F6F3] hover:bg-white/[0.08] flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+        >
+          <LogOut className="w-3.5 h-3.5 text-[#A0A89E]" />
+          <span>{loggingOut ? 'Signing out...' : 'Sign Out'}</span>
+        </button>
       </section>
 
       {/* Data Reset Section */}

@@ -1,5 +1,6 @@
 import type {
   AppStatePayload,
+  AuthUser,
   ChatMessage,
   FoodAnalysisResult,
   MealEntry,
@@ -7,18 +8,6 @@ import type {
   WaterLog,
   WeightEntry,
 } from '../types/nutrition';
-
-const CLIENT_ID_KEY = 'nutrisnap_client_id_v1';
-const CACHE_KEY = 'nutrisnap_state_cache_v1';
-
-export function getClientId(): string {
-  let id = localStorage.getItem(CLIENT_ID_KEY);
-  if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-    id = crypto.randomUUID();
-    localStorage.setItem(CLIENT_ID_KEY, id);
-  }
-  return id;
-}
 
 function getLocalToday(): string {
   const now = new Date();
@@ -28,42 +17,12 @@ function getLocalToday(): string {
   return `${y}-${m}-${d}`;
 }
 
-function pruneOldMealPhotos(state: AppStatePayload): AppStatePayload {
-  const today = getLocalToday();
-  return {
-    ...state,
-    meals: state.meals.map((m) =>
-      m.date < today && m.imageDataUrl ? { ...m, imageDataUrl: undefined } : m
-    ),
-  };
-}
-
-export function loadCachedState(): AppStatePayload | null {
-  try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as AppStatePayload;
-    return pruneOldMealPhotos(parsed);
-  } catch {
-    return null;
-  }
-}
-
-export function saveCachedState(state: AppStatePayload): void {
-  try {
-    const leanState = pruneOldMealPhotos(state);
-    localStorage.setItem(CACHE_KEY, JSON.stringify(leanState));
-  } catch {
-    // Ignore storage quota errors; Supabase/server still persists cleanly
-  }
-}
-
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
   const headers = new Headers(options.headers);
-  headers.set('x-client-id', getClientId());
+  headers.set('X-Requested-With', 'XMLHttpRequest');
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -71,6 +30,7 @@ async function apiRequest<T>(
   const res = await fetch(path, {
     ...options,
     headers,
+    credentials: 'same-origin',
   });
 
   if (!res.ok) {
@@ -85,6 +45,48 @@ async function apiRequest<T>(
   }
 
   return (await res.json()) as T;
+}
+
+export interface SessionResponse {
+  user: AuthUser | null;
+  state: AppStatePayload | null;
+}
+
+export async function fetchAuthSession(): Promise<SessionResponse> {
+  const today = encodeURIComponent(getLocalToday());
+  return apiRequest<SessionResponse>(`/api/auth/session?today=${today}`);
+}
+
+export async function registerAccount(
+  username: string,
+  password: string
+): Promise<{ user: AuthUser; state: AppStatePayload }> {
+  return apiRequest<{ user: AuthUser; state: AppStatePayload }>(
+    '/api/auth/register',
+    {
+      method: 'POST',
+      body: JSON.stringify({ username, password, today: getLocalToday() }),
+    }
+  );
+}
+
+export async function loginAccount(
+  username: string,
+  password: string
+): Promise<{ user: AuthUser; state: AppStatePayload }> {
+  return apiRequest<{ user: AuthUser; state: AppStatePayload }>(
+    '/api/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ username, password, today: getLocalToday() }),
+    }
+  );
+}
+
+export async function logoutAccount(): Promise<void> {
+  await apiRequest<{ ok: boolean }>('/api/auth/logout', {
+    method: 'POST',
+  });
 }
 
 export async function fetchAppState(): Promise<AppStatePayload> {
@@ -172,5 +174,4 @@ export async function resetAllServerData(): Promise<void> {
   await apiRequest<{ ok: boolean }>('/api/state', {
     method: 'DELETE',
   });
-  localStorage.removeItem(CACHE_KEY);
 }
