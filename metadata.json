@@ -1,0 +1,6 @@
+{
+  "name": "NutriSnap AI",
+  "description": "AI-powered personal nutrition tracker and food scanner for calories, macros, and personalized daily targets.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
