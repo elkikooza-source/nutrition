@@ -10,12 +10,15 @@ import {
   authenticateUser,
   clearClientChat,
   createClientMeal,
+  createPersistentSession,
   deleteClientMeal,
   getClientState,
   isSupabaseConfigured,
   registerUser,
   removeWeightEntry,
   resetClientState,
+  resolveSessionFromRequest,
+  revokeSessionFromRequest,
   saveClientProfile,
   updateClientMeal,
   upsertWaterLog,
@@ -29,8 +32,6 @@ import {
 import {
   buildLogoutCookieHeader,
   buildSessionCookieHeader,
-  createSessionToken,
-  getSessionFromRequest,
   verifyCsrfProtection,
 } from '../server/auth.ts';
 
@@ -104,7 +105,7 @@ export default async function handler(
 
   try {
     if (subPath === '/auth/session' && method === 'GET') {
-      const session = getSessionFromRequest(req);
+      const session = await resolveSessionFromRequest(req);
       if (!session) {
         sendJson(res, 200, { user: null, state: null });
         return;
@@ -123,20 +124,22 @@ export default async function handler(
         username?: string;
         password?: string;
         today?: string;
+        rememberMe?: boolean;
       }>(req);
       if (!body.username || !body.password) {
         sendJson(res, 400, { error: 'Username and password are required.' });
         return;
       }
+      const persistLogin = body.rememberMe !== false;
       try {
         const user = await registerUser(body.username, body.password);
-        const token = createSessionToken(user.id, user.username);
+        const { token } = await createPersistentSession(user, persistLogin);
         const state = await getClientState(user.id, body.today);
         sendJson(
           res,
           201,
           { user, state },
-          { 'Set-Cookie': buildSessionCookieHeader(req, token) }
+          { 'Set-Cookie': buildSessionCookieHeader(req, token, persistLogin) }
         );
       } catch (err) {
         const msg =
@@ -153,28 +156,31 @@ export default async function handler(
         username?: string;
         password?: string;
         today?: string;
+        rememberMe?: boolean;
       }>(req);
       if (!body.username || !body.password) {
         sendJson(res, 400, { error: 'Username and password are required.' });
         return;
       }
+      const persistLogin = body.rememberMe !== false;
       const user = await authenticateUser(body.username, body.password);
       if (!user) {
         sendJson(res, 401, { error: 'Invalid username or password.' });
         return;
       }
-      const token = createSessionToken(user.id, user.username);
+      const { token } = await createPersistentSession(user, persistLogin);
       const state = await getClientState(user.id, body.today);
       sendJson(
         res,
         200,
         { user, state },
-        { 'Set-Cookie': buildSessionCookieHeader(req, token) }
+        { 'Set-Cookie': buildSessionCookieHeader(req, token, persistLogin) }
       );
       return;
     }
 
     if (subPath === '/auth/logout' && method === 'POST') {
+      await revokeSessionFromRequest(req);
       sendJson(
         res,
         200,
@@ -184,8 +190,8 @@ export default async function handler(
       return;
     }
 
-    // Protected routes require authenticated session cookie
-    const session = getSessionFromRequest(req);
+    // Protected routes require authenticated database-backed session
+    const session = await resolveSessionFromRequest(req);
     if (!session) {
       sendJson(res, 401, { error: 'Please sign in to continue.' });
       return;

@@ -2,13 +2,16 @@ import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 
 export interface SessionPayload {
+  sid: string;
   uid: string;
   username: string;
+  rememberMe: boolean;
   exp: number;
 }
 
 export const SESSION_COOKIE_NAME = 'nutrisnap_session';
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+export const SHORT_SESSION_TTL_SECONDS = 60 * 60 * 24; // 24 hours
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
 
 function getSessionSecret(): Buffer {
@@ -67,11 +70,24 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
-export function createSessionToken(uid: string, username: string): string {
+export function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+export function createSessionToken(
+  uid: string,
+  username: string,
+  rememberMe = true
+): { token: string; sid: string; expiresAt: string } {
+  const sid = crypto.randomUUID();
+  const ttl = rememberMe ? SESSION_TTL_SECONDS : SHORT_SESSION_TTL_SECONDS;
+  const exp = Math.floor(Date.now() / 1000) + ttl;
   const payload: SessionPayload = {
+    sid,
     uid,
     username,
-    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    rememberMe,
+    exp,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString(
     'base64url'
@@ -80,7 +96,11 @@ export function createSessionToken(uid: string, username: string): string {
     .createHmac('sha256', getSessionSecret())
     .update(encoded)
     .digest('base64url');
-  return `${encoded}.${sig}`;
+  return {
+    token: `${encoded}.${sig}`,
+    sid,
+    expiresAt: new Date(exp * 1000).toISOString(),
+  };
 }
 
 export function verifySessionToken(token: string): SessionPayload | null {
@@ -117,8 +137,10 @@ export function verifySessionToken(token: string): SessionPayload | null {
       return null;
     }
     return {
+      sid: payload.sid ?? '',
       uid: payload.uid,
       username: payload.username,
+      rememberMe: payload.rememberMe !== false,
       exp: payload.exp,
     };
   } catch {
@@ -145,11 +167,15 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return out;
 }
 
+export function getRawSessionCookie(req: IncomingMessage): string | null {
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[SESSION_COOKIE_NAME] || null;
+}
+
 export function getSessionFromRequest(
   req: IncomingMessage
 ): SessionPayload | null {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE_NAME];
+  const token = getRawSessionCookie(req);
   if (!token) return null;
   return verifySessionToken(token);
 }
@@ -166,23 +192,53 @@ function isHttpsRequest(req: IncomingMessage): boolean {
   return Boolean(encrypted);
 }
 
+function isCrossSiteIframeRequest(req: IncomingMessage): boolean {
+  const fetchSite = String(req.headers['sec-fetch-site'] ?? '').toLowerCase();
+  if (fetchSite === 'cross-site') return true;
+  const referer = String(req.headers.referer ?? '');
+  const host =
+    (typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : undefined) || req.headers.host;
+  if (referer && host) {
+    try {
+      return new URL(referer).host !== host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function getCookieAttributes(req: IncomingMessage): string {
+  if (!isHttpsRequest(req)) {
+    return '; SameSite=Lax';
+  }
+  if (isCrossSiteIframeRequest(req)) {
+    return '; Secure; SameSite=None; Partitioned';
+  }
+  return '; Secure; SameSite=Lax';
+}
+
 export function buildSessionCookieHeader(
   req: IncomingMessage,
-  token: string
+  token: string,
+  rememberMe = true
 ): string {
-  const securePart = isHttpsRequest(req)
-    ? '; Secure; SameSite=None; Partitioned'
-    : '; SameSite=Lax';
+  const attrs = getCookieAttributes(req);
+  const persistence = rememberMe
+    ? `; Max-Age=${SESSION_TTL_SECONDS}; Expires=${new Date(
+        Date.now() + SESSION_TTL_SECONDS * 1000
+      ).toUTCString()}`
+    : '';
   return `${SESSION_COOKIE_NAME}=${encodeURIComponent(
     token
-  )}; Path=/; HttpOnly${securePart}; Max-Age=${SESSION_TTL_SECONDS}`;
+  )}; Path=/; HttpOnly${attrs}${persistence}`;
 }
 
 export function buildLogoutCookieHeader(req: IncomingMessage): string {
-  const securePart = isHttpsRequest(req)
-    ? '; Secure; SameSite=None; Partitioned'
-    : '; SameSite=Lax';
-  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly${securePart}; Max-Age=0`;
+  const attrs = getCookieAttributes(req);
+  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly${attrs}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 }
 
 export function verifyCsrfProtection(req: IncomingMessage): boolean {

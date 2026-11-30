@@ -14,10 +14,16 @@ import type {
   WaterLog,
   WeightEntry,
 } from '../src/types/nutrition.ts';
+import type { IncomingMessage } from 'node:http';
 import {
+  createSessionToken,
+  getRawSessionCookie,
   hashPassword,
+  hashSessionToken,
   validateUsername,
   verifyPassword,
+  verifySessionToken,
+  type SessionPayload,
 } from './auth.ts';
 
 const UUID_REGEX =
@@ -60,7 +66,11 @@ function normalizeSupabaseUrl(rawUrl: string | undefined): string {
 }
 
 function getSupabaseEnv(): { url: string; key: string } {
-  const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+  const url = normalizeSupabaseUrl(
+    process.env.SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL
+  );
   const key = cleanEnvValue(
     process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY
   );
@@ -1085,9 +1095,13 @@ export async function registerUser(
     .maybeSingle();
 
   if (lookupErr) {
-    if (lookupErr.message.includes('app_users')) {
+    if (
+      lookupErr.code === 'PGRST205' ||
+      lookupErr.code === '42P01' ||
+      lookupErr.message.includes('app_users')
+    ) {
       throw new Error(
-        'Database setup needed: run the app_users table SQL in Supabase SQL Editor.'
+        'Database setup needed: run the app_users and app_sessions SQL in Supabase SQL Editor.'
       );
     }
     throw new Error(lookupErr.message);
@@ -1140,9 +1154,13 @@ export async function authenticateUser(
     .maybeSingle();
 
   if (error) {
-    if (error.message.includes('app_users')) {
+    if (
+      error.code === 'PGRST205' ||
+      error.code === '42P01' ||
+      error.message.includes('app_users')
+    ) {
       throw new Error(
-        'Database setup needed: run the app_users table SQL in Supabase SQL Editor.'
+        'Database setup needed: run the app_users and app_sessions SQL in Supabase SQL Editor.'
       );
     }
     throw new Error(error.message);
@@ -1153,5 +1171,178 @@ export async function authenticateUser(
   }
 
   return { id: row.id, username: row.username };
+}
+
+/* ---------------- DATABASE-BACKED REMEMBER-ME SESSIONS ---------------- */
+
+interface LocalSessionRecord {
+  id: string;
+  userId: string;
+  username: string;
+  tokenHash: string;
+  rememberMe: boolean;
+  expiresAt: string;
+  createdAt: string;
+}
+
+const SESSIONS_FILE = path.resolve(path.dirname(CLIENTS_DIR), 'sessions.json');
+
+function isMissingSessionsTableError(
+  err: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!err) return false;
+  return (
+    err.code === 'PGRST205' ||
+    err.code === '42P01' ||
+    Boolean(err.message?.includes('app_sessions'))
+  );
+}
+
+async function readLocalSessions(): Promise<LocalSessionRecord[]> {
+  try {
+    const raw = await fs.readFile(SESSIONS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalSessionRecord[]) : [];
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? (err as { code?: string }).code
+        : undefined;
+    if (code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function writeLocalSessions(
+  sessions: LocalSessionRecord[]
+): Promise<void> {
+  await fs.mkdir(path.dirname(SESSIONS_FILE), { recursive: true });
+  const tmpPath = `${SESSIONS_FILE}.${crypto.randomUUID()}.tmp`;
+  await fs.writeFile(tmpPath, JSON.stringify(sessions, null, 2), 'utf8');
+  await fs.rename(tmpPath, SESSIONS_FILE);
+}
+
+export async function createPersistentSession(
+  user: AuthUserRecord,
+  rememberMe = true
+): Promise<{ token: string; expiresAt: string }> {
+  const { token, sid, expiresAt } = createSessionToken(
+    user.id,
+    user.username,
+    rememberMe
+  );
+  const tokenHash = hashSessionToken(token);
+
+  if (!isSupabaseConfigured()) {
+    await enqueueLocalOp('__sessions__', async () => {
+      const now = Date.now();
+      const sessions = (await readLocalSessions()).filter(
+        (s) => new Date(s.expiresAt).getTime() > now
+      );
+      sessions.push({
+        id: sid,
+        userId: user.id,
+        username: user.username,
+        tokenHash,
+        rememberMe,
+        expiresAt,
+        createdAt: new Date().toISOString(),
+      });
+      await writeLocalSessions(sessions);
+    });
+    return { token, expiresAt };
+  }
+
+  const supabase = getSupabase();
+  const { error } = await supabase.from('app_sessions').insert({
+    id: sid,
+    user_id: user.id,
+    token_hash: tokenHash,
+    remember_me: rememberMe,
+    expires_at: expiresAt,
+  });
+
+  if (error && !isMissingSessionsTableError(error)) {
+    throw new Error(error.message);
+  }
+
+  return { token, expiresAt };
+}
+
+export async function resolveSessionFromRequest(
+  req: IncomingMessage
+): Promise<SessionPayload | null> {
+  const rawToken = getRawSessionCookie(req);
+  if (!rawToken) return null;
+
+  const verified = verifySessionToken(rawToken);
+  if (!verified) return null;
+
+  const tokenHash = hashSessionToken(rawToken);
+
+  if (!isSupabaseConfigured()) {
+    const sessions = await readLocalSessions();
+    const record = sessions.find((s) => s.tokenHash === tokenHash);
+    if (!record) return null;
+    if (new Date(record.expiresAt).getTime() <= Date.now()) {
+      return null;
+    }
+    return verified;
+  }
+
+  const supabase = getSupabase();
+  const { data: sessionRow, error } = await supabase
+    .from('app_sessions')
+    .select('id, user_id, expires_at')
+    .eq('token_hash', tokenHash)
+    .maybeSingle();
+
+  if (error) {
+    // Allow signed cookie fallback if user hasn't run app_sessions SQL yet
+    if (isMissingSessionsTableError(error)) {
+      return verified;
+    }
+    throw new Error(error.message);
+  }
+
+  if (!sessionRow) {
+    return null;
+  }
+
+  if (new Date(sessionRow.expires_at).getTime() <= Date.now()) {
+    await supabase.from('app_sessions').delete().eq('id', sessionRow.id);
+    return null;
+  }
+
+  return verified;
+}
+
+export async function revokeSessionFromRequest(
+  req: IncomingMessage
+): Promise<void> {
+  const rawToken = getRawSessionCookie(req);
+  if (!rawToken) return;
+  const tokenHash = hashSessionToken(rawToken);
+
+  if (!isSupabaseConfigured()) {
+    await enqueueLocalOp('__sessions__', async () => {
+      const sessions = await readLocalSessions();
+      const filtered = sessions.filter((s) => s.tokenHash !== tokenHash);
+      if (filtered.length !== sessions.length) {
+        await writeLocalSessions(filtered);
+      }
+    });
+    return;
+  }
+
+  const supabase = getSupabase();
+  const { error } = await supabase
+    .from('app_sessions')
+    .delete()
+    .eq('token_hash', tokenHash);
+
+  if (error && !isMissingSessionsTableError(error)) {
+    console.error('Session revoke warning:', error.message);
+  }
 }
 

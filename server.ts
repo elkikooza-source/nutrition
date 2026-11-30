@@ -13,12 +13,15 @@ import {
   cleanupPreviousDaysPhotos,
   clearClientChat,
   createClientMeal,
+  createPersistentSession,
   deleteClientMeal,
   getClientState,
   isSupabaseConfigured,
   registerUser,
   removeWeightEntry,
   resetClientState,
+  resolveSessionFromRequest,
+  revokeSessionFromRequest,
   saveClientProfile,
   updateClientMeal,
   upsertWaterLog,
@@ -32,8 +35,6 @@ import {
 import {
   buildLogoutCookieHeader,
   buildSessionCookieHeader,
-  createSessionToken,
-  getSessionFromRequest,
   verifyCsrfProtection,
 } from './server/auth.ts';
 
@@ -101,14 +102,14 @@ async function startServer() {
 
   // Check current signed-in session + load state
   app.get('/api/auth/session', async (req, res) => {
-    const session = getSessionFromRequest(req);
-    if (!session) {
-      res.json({ user: null, state: null });
-      return;
-    }
-    const todayParam =
-      typeof req.query.today === 'string' ? req.query.today : undefined;
     try {
+      const session = await resolveSessionFromRequest(req);
+      if (!session) {
+        res.json({ user: null, state: null });
+        return;
+      }
+      const todayParam =
+        typeof req.query.today === 'string' ? req.query.today : undefined;
       const state = await getClientState(session.uid, todayParam);
       res.json({
         user: { id: session.uid, username: session.username },
@@ -121,47 +122,58 @@ async function startServer() {
   });
 
   app.post('/api/auth/register', async (req, res) => {
-    const { username, password, today } = req.body as {
+    const { username, password, today, rememberMe } = req.body as {
       username?: string;
       password?: string;
       today?: string;
+      rememberMe?: boolean;
     };
     if (!username || !password) {
       res.status(400).json({ error: 'Username and password are required.' });
       return;
     }
+    const persistLogin = rememberMe !== false;
     try {
       const user = await registerUser(username, password);
-      const token = createSessionToken(user.id, user.username);
-      res.setHeader('Set-Cookie', buildSessionCookieHeader(req, token));
+      const { token } = await createPersistentSession(user, persistLogin);
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookieHeader(req, token, persistLogin)
+      );
       const state = await getClientState(user.id, today);
       res.status(201).json({ user, state });
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Unable to create account.';
-      const status = msg.includes('already taken') || msg.includes('must be') ? 400 : 500;
+      const status =
+        msg.includes('already taken') || msg.includes('must be') ? 400 : 500;
       res.status(status).json({ error: msg });
     }
   });
 
   app.post('/api/auth/login', async (req, res) => {
-    const { username, password, today } = req.body as {
+    const { username, password, today, rememberMe } = req.body as {
       username?: string;
       password?: string;
       today?: string;
+      rememberMe?: boolean;
     };
     if (!username || !password) {
       res.status(400).json({ error: 'Username and password are required.' });
       return;
     }
+    const persistLogin = rememberMe !== false;
     try {
       const user = await authenticateUser(username, password);
       if (!user) {
         res.status(401).json({ error: 'Invalid username or password.' });
         return;
       }
-      const token = createSessionToken(user.id, user.username);
-      res.setHeader('Set-Cookie', buildSessionCookieHeader(req, token));
+      const { token } = await createPersistentSession(user, persistLogin);
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookieHeader(req, token, persistLogin)
+      );
       const state = await getClientState(user.id, today);
       res.json({ user, state });
     } catch (err) {
@@ -171,26 +183,37 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/logout', (req, res) => {
+  app.post('/api/auth/logout', async (req, res) => {
+    try {
+      await revokeSessionFromRequest(req);
+    } catch (err) {
+      console.error('POST /api/auth/logout warning:', err);
+    }
     res.setHeader('Set-Cookie', buildLogoutCookieHeader(req));
     res.json({ ok: true });
   });
 
   // Require authenticated session for all protected API endpoints below
-  function requireUserId(
+  async function requireUserId(
     req: express.Request,
     res: express.Response
-  ): string | null {
-    const session = getSessionFromRequest(req);
-    if (!session) {
-      res.status(401).json({ error: 'Please sign in to continue.' });
+  ): Promise<string | null> {
+    try {
+      const session = await resolveSessionFromRequest(req);
+      if (!session) {
+        res.status(401).json({ error: 'Please sign in to continue.' });
+        return null;
+      }
+      return session.uid;
+    } catch (err) {
+      console.error('Session verification error:', err);
+      res.status(500).json({ error: 'Failed to verify session.' });
       return null;
     }
-    return session.uid;
   }
 
   app.get('/api/state', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     const todayParam =
       typeof req.query.today === 'string' ? req.query.today : undefined;
@@ -204,7 +227,7 @@ async function startServer() {
   });
 
   app.delete('/api/state', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     try {
       await resetClientState(userId);
@@ -216,7 +239,7 @@ async function startServer() {
   });
 
   app.put('/api/profile', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     const profile = req.body as UserProfile;
     if (
@@ -240,7 +263,7 @@ async function startServer() {
   });
 
   app.post('/api/meals', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     try {
       const meal = await createClientMeal(
@@ -256,7 +279,7 @@ async function startServer() {
   });
 
   app.put('/api/meals/:id', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     try {
       const updated = await updateClientMeal(
@@ -276,7 +299,7 @@ async function startServer() {
   });
 
   app.delete('/api/meals/:id', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     try {
       await deleteClientMeal(userId, req.params.id);
@@ -288,7 +311,7 @@ async function startServer() {
   });
 
   app.post('/api/water', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     const body = req.body as Partial<WaterLog>;
     if (!body?.date) {
@@ -308,7 +331,7 @@ async function startServer() {
   });
 
   app.post('/api/weights', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     try {
       const entry = await upsertWeightEntry(
@@ -325,7 +348,7 @@ async function startServer() {
   });
 
   app.delete('/api/weights/:id', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     try {
       await removeWeightEntry(userId, req.params.id);
@@ -337,7 +360,7 @@ async function startServer() {
   });
 
   app.post('/api/analyze-food', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     const { imageBase64, mimeType } = req.body as {
       imageBase64?: string;
@@ -360,7 +383,7 @@ async function startServer() {
   });
 
   app.post('/api/assistant/chat', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
 
     const { message, todayDate } = req.body as {
@@ -400,7 +423,7 @@ async function startServer() {
   });
 
   app.delete('/api/assistant/chat', async (req, res) => {
-    const userId = requireUserId(req, res);
+    const userId = await requireUserId(req, res);
     if (!userId) return;
     try {
       await clearClientChat(userId);

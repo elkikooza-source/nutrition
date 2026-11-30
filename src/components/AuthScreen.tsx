@@ -12,6 +12,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,8 +31,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
     try {
       const result =
         mode === 'login'
-          ? await loginAccount(trimmedUser, password)
-          : await registerAccount(trimmedUser, password);
+          ? await loginAccount(trimmedUser, password, rememberMe)
+          : await registerAccount(trimmedUser, password, rememberMe);
       onAuthenticated(result.user, result.state);
     } catch (err) {
       setError(
@@ -54,8 +55,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               NutriSnap AI
             </h1>
             <p className="text-sm text-[#A0A89E] mt-1">
-              Sign in or create an account so your targets, meals, and progress
-              stay saved across refreshes and devices.
+              Sign in or create an account so your profile, targets, meals, and
+              session stay saved in the database.
             </p>
           </div>
         </div>
@@ -152,6 +153,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               </div>
             </div>
 
+            <label
+              htmlFor="auth-remember"
+              className="flex items-center gap-2.5 cursor-pointer select-none py-1"
+            >
+              <input
+                id="auth-remember"
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="w-4 h-4 rounded border-white/20 bg-[#101210] accent-[#B6F28B]"
+              />
+              <span className="text-xs text-[#A0A89E]">
+                Remember me on this browser &amp; phone (30 days)
+              </span>
+            </label>
+
             {error && (
               <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-400/30 text-xs text-red-200">
                 {error}
@@ -183,8 +200,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
 
           <p className="text-xs text-center text-[#6E766C]">
             {mode === 'login'
-              ? 'New here? Switch to Create Account to save your personal profile.'
-              : 'Your session stays remembered on your phone and browser.'}
+              ? 'New here? Switch to Create Account to save your account in the database.'
+              : 'Creating an account saves your login and remembers your session.'}
           </p>
         </div>
       </div>

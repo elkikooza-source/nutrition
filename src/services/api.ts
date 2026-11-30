@@ -59,26 +59,38 @@ export async function fetchAuthSession(): Promise<SessionResponse> {
 
 export async function registerAccount(
   username: string,
-  password: string
+  password: string,
+  rememberMe = true
 ): Promise<{ user: AuthUser; state: AppStatePayload }> {
   return apiRequest<{ user: AuthUser; state: AppStatePayload }>(
     '/api/auth/register',
     {
       method: 'POST',
-      body: JSON.stringify({ username, password, today: getLocalToday() }),
+      body: JSON.stringify({
+        username,
+        password,
+        rememberMe,
+        today: getLocalToday(),
+      }),
     }
   );
 }
 
 export async function loginAccount(
   username: string,
-  password: string
+  password: string,
+  rememberMe = true
 ): Promise<{ user: AuthUser; state: AppStatePayload }> {
   return apiRequest<{ user: AuthUser; state: AppStatePayload }>(
     '/api/auth/login',
     {
       method: 'POST',
-      body: JSON.stringify({ username, password, today: getLocalToday() }),
+      body: JSON.stringify({
+        username,
+        password,
+        rememberMe,
+        today: getLocalToday(),
+      }),
     }
   );
 }
