@@ -320,7 +320,7 @@ Today (${activeDate}) Summary:
 ${recentMealsText}`
     : `User has not completed their profile yet. Today (${activeDate}) logged meals:\n${recentMealsText}`;
 
-  const systemInstruction = `You are NutriSnap AI's personal nutrition assistant. You are encouraging, scientifically grounded, practical, and concise.
+  const systemInstruction = `You are Kiko AI, a personal nutrition assistant. You are encouraging, scientifically grounded, practical, and concise.
 Always tailor your advice to the user's actual targets, remaining calories/macros, and logged meals below.
 Never recommend extreme calorie deficits or unsafe crash diets.
 Format responses cleanly in short paragraphs and simple bullet points without heavy markdown clutter.

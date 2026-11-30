@@ -86,7 +86,7 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      service: 'NutriSnap AI',
+      service: 'Kiko AI (Nutrition Assistant)',
       storage: isSupabaseConfigured() ? 'supabase' : 'local',
     });
   });

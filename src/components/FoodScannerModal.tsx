@@ -387,7 +387,7 @@ export const FoodScannerModal: React.FC<FoodScannerModalProps> = ({
               <div className="text-center py-3">
                 <p className="text-sm text-[#A0A89E] max-w-md mx-auto">
                   Snap a photo of your plate or pick one from your gallery.
-                  NutriSnap AI identifies each item, estimates portion grams, and
+                  Kiko AI identifies each item, estimates portion grams, and
                   calculates calories & macros.
                 </p>
               </div>

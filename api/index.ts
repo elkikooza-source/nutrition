@@ -91,7 +91,7 @@ export default async function handler(
   if (method === 'GET' && subPath === '/health') {
     sendJson(res, 200, {
       ok: true,
-      service: 'NutriSnap AI',
+      service: 'Kiko AI (Nutrition Assistant)',
       runtime: 'vercel',
       storage: isSupabaseConfigured() ? 'supabase' : 'tmp-fallback',
     });

@@ -3,6 +3,7 @@ import { ArrowRight, Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
 import type { AppStatePayload, AuthUser } from '../types/nutrition';
 import { loginAccount, registerAccount } from '../services/api';
 import { BrandMark } from './BrandMark';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   onAuthenticated: (user: AuthUser, state: AppStatePayload) => void;
@@ -52,9 +53,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           <BrandMark size={44} />
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-              NutriSnap AI
+              Kiko AI
             </h1>
-            <p className="text-sm text-[#A0A89E] mt-1">
+            <p className="text-xs font-medium text-[#B6F28B] mt-0.5">
+              Nutrition Assistant
+            </p>
+            <p className="text-sm text-[#A0A89E] mt-1.5">
               Sign in or create an account so your profile, targets, meals, and
               session stay saved in the database.
             </p>
@@ -204,6 +208,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
               : 'Creating an account saves your login and remembers your session.'}
           </p>
         </div>
+
+        <PWAInstallButton variant="card" />
       </div>
     </div>
   );

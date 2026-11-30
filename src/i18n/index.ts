@@ -73,7 +73,7 @@ export interface TranslationDictionary {
 export const en: TranslationDictionary = {
   locale: 'en',
   isRTL: false,
-  appName: 'NutriSnap AI',
+  appName: 'Kiko AI',
   nav: {
     home: 'Home',
     diary: 'Diary',

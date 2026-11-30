@@ -8,6 +8,7 @@ import type {
   UserProfile,
 } from '../types/nutrition';
 import { calculateNutritionTargets } from '../utils/nutritionMath';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface ProfileViewProps {
   username: string;
@@ -375,6 +376,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </form>
         )}
       </section>
+
+      {/* Add to iPhone / Install App */}
+      <PWAInstallButton variant="card" />
 
       {/* Account & Sign Out */}
       <section className="bg-[#171A17] border border-white/[0.08] rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -44,6 +44,10 @@ import { ProfileView } from './components/ProfileView';
 import { FoodScannerModal } from './components/FoodScannerModal';
 import { MealEditorModal } from './components/MealEditorModal';
 import { AssistantView } from './components/AssistantView';
+import {
+  OfflineIndicator,
+  PWAInstallButton,
+} from './components/PWAInstallButton';
 
 const EMPTY_STATE: AppStatePayload = {
   profile: null,
@@ -243,6 +247,7 @@ export default function App() {
     return (
       <div dir={dict.isRTL ? 'rtl' : 'ltr'}>
         <AuthScreen onAuthenticated={handleAuthenticated} />
+        <OfflineIndicator />
       </div>
     );
   }
@@ -251,6 +256,7 @@ export default function App() {
     return (
       <div dir={dict.isRTL ? 'rtl' : 'ltr'}>
         <OnboardingFlow onComplete={handleSaveProfile} />
+        <OfflineIndicator />
       </div>
     );
   }
@@ -312,6 +318,7 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
+            <PWAInstallButton variant="compact" />
             <button
               type="button"
               onClick={() => setCoachOpen(true)}
@@ -333,21 +340,24 @@ export default function App() {
       </header>
 
       {/* Mobile Compact Header */}
-      <header className="lg:hidden px-4 pt-4 pb-2 flex items-center justify-between gap-3">
+      <header className="lg:hidden px-4 pt-safe pb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <BrandMark size={28} />
           <h1 className="font-display text-lg font-bold tracking-tight truncate">
             {tabTitles[activeTab]}
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => setCoachOpen(true)}
-          className="min-h-[40px] px-3 rounded-xl bg-[#171A17] border border-white/[0.08] text-xs font-medium text-[#B6F28B] flex items-center gap-1.5 shrink-0"
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          <span>{dict.nav.coach}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="compact" />
+          <button
+            type="button"
+            onClick={() => setCoachOpen(true)}
+            className="min-h-[40px] px-3 rounded-xl bg-[#171A17] border border-white/[0.08] text-xs font-medium text-[#B6F28B] flex items-center gap-1.5 shrink-0"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>{dict.nav.coach}</span>
+          </button>
+        </div>
       </header>
 
       {/* Main Content Container */}
@@ -525,6 +535,8 @@ export default function App() {
         onSendMessage={handleSendAssistant}
         onClearChat={handleClearChat}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }
