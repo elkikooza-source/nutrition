@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
 import type { AppStatePayload, AuthUser } from '../types/nutrition';
-import { loginAccount, registerAccount } from '../services/api';
+import {
+  fetchHealthStatus,
+  loginAccount,
+  registerAccount,
+} from '../services/api';
 import { BrandMark } from './BrandMark';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -17,6 +21,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dbWarning, setDbWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchHealthStatus()
+      .then((h) => {
+        if (!active) return;
+        if (h.storage === 'missing-supabase-env') {
+          const missing: string[] = [];
+          if (!h.hasUrl) missing.push('SUPABASE_URL');
+          if (!h.hasKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+          setDbWarning(
+            `Database not connected on Vercel (missing ${missing.join(
+              ' & '
+            )}). Add them in Vercel Environment Variables and Redeploy so accounts persist.`
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,6 +140,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                   type="text"
                   autoComplete="username"
                   autoCapitalize="none"
+                  autoCorrect="off"
                   spellCheck={false}
                   placeholder="Enter your username"
                   value={username}
@@ -172,6 +200,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                 Remember me on this browser &amp; phone (30 days)
               </span>
             </label>
+
+            {dbWarning && (
+              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/30 text-xs text-amber-200">
+                {dbWarning}
+              </div>
+            )}
 
             {error && (
               <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-400/30 text-xs text-red-200">

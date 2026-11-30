@@ -194,20 +194,7 @@ function isHttpsRequest(req: IncomingMessage): boolean {
 
 function isCrossSiteIframeRequest(req: IncomingMessage): boolean {
   const fetchSite = String(req.headers['sec-fetch-site'] ?? '').toLowerCase();
-  if (fetchSite === 'cross-site') return true;
-  const referer = String(req.headers.referer ?? '');
-  const host =
-    (typeof req.headers['x-forwarded-host'] === 'string'
-      ? req.headers['x-forwarded-host'].split(',')[0].trim()
-      : undefined) || req.headers.host;
-  if (referer && host) {
-    try {
-      return new URL(referer).host !== host;
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return fetchSite === 'cross-site';
 }
 
 function getCookieAttributes(req: IncomingMessage): string {

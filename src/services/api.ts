@@ -30,7 +30,7 @@ async function apiRequest<T>(
   const res = await fetch(path, {
     ...options,
     headers,
-    credentials: 'same-origin',
+    credentials: 'include',
   });
 
   if (!res.ok) {
@@ -45,6 +45,17 @@ async function apiRequest<T>(
   }
 
   return (await res.json()) as T;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  storage?: 'supabase' | 'local' | 'missing-supabase-env';
+  hasUrl?: boolean;
+  hasKey?: boolean;
+}
+
+export async function fetchHealthStatus(): Promise<HealthResponse> {
+  return apiRequest<HealthResponse>('/api/health');
 }
 
 export interface SessionResponse {

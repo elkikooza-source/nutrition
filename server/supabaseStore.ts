@@ -69,10 +69,14 @@ function getSupabaseEnv(): { url: string; key: string } {
   const url = normalizeSupabaseUrl(
     process.env.SUPABASE_URL ||
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      process.env.VITE_SUPABASE_URL
+      process.env.VITE_SUPABASE_URL ||
+      process.env.SUPABASE_PROJECT_URL
   );
   const key = cleanEnvValue(
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_SECRET_KEY ||
+      process.env.SUPABASE_SERVICE_KEY ||
+      process.env.SUPABASE_KEY
   );
   return { url, key };
 }
@@ -82,6 +86,42 @@ let cachedSupabase: SupabaseClient | null = null;
 export function isSupabaseConfigured(): boolean {
   const { url, key } = getSupabaseEnv();
   return Boolean(url && key);
+}
+
+export function getStorageDiagnostics(): {
+  storage: 'supabase' | 'local' | 'missing-supabase-env';
+  hasUrl: boolean;
+  hasKey: boolean;
+} {
+  const { url, key } = getSupabaseEnv();
+  if (url && key) {
+    return { storage: 'supabase', hasUrl: true, hasKey: true };
+  }
+  if (IS_SERVERLESS) {
+    return {
+      storage: 'missing-supabase-env',
+      hasUrl: Boolean(url),
+      hasKey: Boolean(key),
+    };
+  }
+  return {
+    storage: 'local',
+    hasUrl: Boolean(url),
+    hasKey: Boolean(key),
+  };
+}
+
+function assertPersistentStorageForServerless(): void {
+  if (!IS_SERVERLESS || isSupabaseConfigured()) return;
+  const { hasUrl, hasKey } = getStorageDiagnostics();
+  const missing: string[] = [];
+  if (!hasUrl) missing.push('SUPABASE_URL');
+  if (!hasKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  throw new Error(
+    `Database not connected on Vercel (missing ${missing.join(
+      ' and '
+    )}). Add them in Vercel → Settings → Environment Variables and Redeploy so accounts are saved.`
+  );
 }
 
 function getSupabase(): SupabaseClient {
@@ -1069,6 +1109,8 @@ export async function registerUser(
 
   const passwordHash = hashPassword(password);
 
+  assertPersistentStorageForServerless();
+
   if (!isSupabaseConfigured()) {
     return enqueueLocalOp('__users__', async () => {
       const users = await readLocalUsers();
@@ -1136,6 +1178,8 @@ export async function authenticateUser(
   if (!username || typeof password !== 'string' || !password) {
     return null;
   }
+
+  assertPersistentStorageForServerless();
 
   if (!isSupabaseConfigured()) {
     const users = await readLocalUsers();
@@ -1232,6 +1276,8 @@ export async function createPersistentSession(
     rememberMe
   );
   const tokenHash = hashSessionToken(token);
+
+  assertPersistentStorageForServerless();
 
   if (!isSupabaseConfigured()) {
     await enqueueLocalOp('__sessions__', async () => {

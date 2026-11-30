@@ -16,6 +16,7 @@ import {
   createPersistentSession,
   deleteClientMeal,
   getClientState,
+  getStorageDiagnostics,
   isSupabaseConfigured,
   registerUser,
   removeWeightEntry,
@@ -84,10 +85,11 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
+    const diag = getStorageDiagnostics();
     res.json({
       ok: true,
       service: 'Kiko AI (Nutrition Assistant)',
-      storage: isSupabaseConfigured() ? 'supabase' : 'local',
+      ...diag,
     });
   });
 

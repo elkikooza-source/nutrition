@@ -13,6 +13,7 @@ import {
   createPersistentSession,
   deleteClientMeal,
   getClientState,
+  getStorageDiagnostics,
   isSupabaseConfigured,
   registerUser,
   removeWeightEntry,
@@ -89,11 +90,12 @@ export default async function handler(
   const method = (req.method ?? 'GET').toUpperCase();
 
   if (method === 'GET' && subPath === '/health') {
+    const diag = getStorageDiagnostics();
     sendJson(res, 200, {
       ok: true,
       service: 'Kiko AI (Nutrition Assistant)',
       runtime: 'vercel',
-      storage: isSupabaseConfigured() ? 'supabase' : 'tmp-fallback',
+      ...diag,
     });
     return;
   }
@@ -163,19 +165,25 @@ export default async function handler(
         return;
       }
       const persistLogin = body.rememberMe !== false;
-      const user = await authenticateUser(body.username, body.password);
-      if (!user) {
-        sendJson(res, 401, { error: 'Invalid username or password.' });
-        return;
+      try {
+        const user = await authenticateUser(body.username, body.password);
+        if (!user) {
+          sendJson(res, 401, { error: 'Invalid username or password.' });
+          return;
+        }
+        const { token } = await createPersistentSession(user, persistLogin);
+        const state = await getClientState(user.id, body.today);
+        sendJson(
+          res,
+          200,
+          { user, state },
+          { 'Set-Cookie': buildSessionCookieHeader(req, token, persistLogin) }
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Sign-in failed.';
+        const status = msg.includes('Database not connected') ? 503 : 500;
+        sendJson(res, status, { error: msg });
       }
-      const { token } = await createPersistentSession(user, persistLogin);
-      const state = await getClientState(user.id, body.today);
-      sendJson(
-        res,
-        200,
-        { user, state },
-        { 'Set-Cookie': buildSessionCookieHeader(req, token, persistLogin) }
-      );
       return;
     }
 
