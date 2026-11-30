@@ -17,10 +17,14 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY ?? '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error(
-      'GEMINI_API_KEY is not configured. Add your Gemini API key in Settings > Secrets.'
+      process.env.VERCEL
+        ? 'GEMINI_API_KEY is not configured in Vercel Environment Variables.'
+        : 'GEMINI_API_KEY is not configured. Add your Gemini API key in Settings > Secrets.'
     );
   }
   return new GoogleGenAI({
@@ -38,14 +42,20 @@ export function formatGeminiError(err: unknown): {
   message: string;
 } {
   const raw = err instanceof Error ? err.message : String(err);
+  // Strip any accidental key-like strings before surfacing details
+  const safeDetail = raw
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
+    .slice(0, 260);
+
   if (raw.includes('GEMINI_API_KEY')) {
     return { status: 503, message: raw };
   }
   if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
     return {
       status: 403,
-      message:
-        'Your Gemini API key could not be verified. Please check it in Settings > Secrets.',
+      message: process.env.VERCEL
+        ? `Gemini API rejected GEMINI_API_KEY (${safeDetail}). Overwrite GEMINI_API_KEY in Vercel with a valid key from aistudio.google.com/apikey (no HTTP-referrer restriction) and Redeploy.`
+        : 'Your Gemini API key could not be verified. Please check it in Settings > Secrets.',
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
@@ -57,7 +67,7 @@ export function formatGeminiError(err: unknown): {
   }
   return {
     status: 500,
-    message: raw || 'Unable to complete AI request. Please try again.',
+    message: safeDetail || 'Unable to complete AI request. Please try again.',
   };
 }
 
