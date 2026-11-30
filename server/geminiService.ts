@@ -65,10 +65,52 @@ export function formatGeminiError(err: unknown): {
         'AI request limit reached right now. Please wait a moment and try again.',
     };
   }
+  if (
+    raw.includes('503') ||
+    raw.includes('UNAVAILABLE') ||
+    raw.toLowerCase().includes('high demand')
+  ) {
+    return {
+      status: 503,
+      message:
+        'The AI vision service is temporarily busy. Please wait a few seconds and try again.',
+    };
+  }
   return {
     status: 500,
     message: safeDetail || 'Unable to complete AI request. Please try again.',
   };
+}
+
+function isTransientError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.toLowerCase().includes('high demand') ||
+    msg.toLowerCase().includes('overloaded') ||
+    msg.includes('500')
+  );
+}
+
+async function runWithModelFallback<T>(
+  runner: (model: string) => Promise<T>
+): Promise<T> {
+  const models = ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  let lastError: unknown;
+
+  for (let i = 0; i < models.length; i++) {
+    try {
+      return await runner(models[i]);
+    } catch (err) {
+      lastError = err;
+      if (!isTransientError(err) || i === models.length - 1) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+    }
+  }
+  throw lastError;
 }
 
 export async function analyzeFoodWithGemini(
@@ -93,9 +135,10 @@ export async function analyzeFoodWithGemini(
   }
 
   const ai = getGeminiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: {
+  const response = await runWithModelFallback((model) =>
+    ai.models.generateContent({
+      model,
+      contents: {
       parts: [
         {
           inlineData: {
@@ -191,7 +234,8 @@ export async function analyzeFoodWithGemini(
         required: ['recognized', 'mealTitle', 'suggestedCategory', 'items'],
       },
     },
-  });
+    })
+  );
 
   const rawText = (response.text ?? '').trim();
   if (!rawText) {
@@ -285,17 +329,18 @@ ${profileContext}`;
   }));
 
   const ai = getGeminiClient();
-  const chat = ai.chats.create({
-    model: 'gemini-4-hydrogen',
-    history: historyParts,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      systemInstruction,
-    },
-  });
-
-  const aiResponse = await chat.sendMessage({
-    message,
+  const aiResponse = await runWithModelFallback(async (model) => {
+    const chat = ai.chats.create({
+      model,
+      history: historyParts,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction,
+      },
+    });
+    return chat.sendMessage({
+      message,
+    });
   });
 
   const replyText =
